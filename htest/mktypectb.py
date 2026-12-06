@@ -13,6 +13,8 @@ role = k.get("role", "drp")
 pd3 = bool(k.get("pd3", True))
 role_bits = {"sink": 0, "source": 1, "drp": 2}[role]
 cap_val = (int(pd3) << 2) | role_bits
+rp_en_exp = 0 if role == "sink" else 1
+rd_en_exp = 0 if role == "source" else 1
 
 txt = f'''package Typec{label}Tb;
 
@@ -29,11 +31,32 @@ module mkTypec{label}Tb(Empty);
 
   Reg#(Bit#(1)) cc1 <- mkReg(0);
   Reg#(Bit#(1)) cc2 <- mkReg(0);
+  Reg#(Bool)    injectErr <- mkReg(False);
+  Reg#(Bool)    errPulse  <- mkReg(False);
+  Reg#(UInt#(4)) errBurst <- mkReg(0);
   Reg#(UInt#(16)) txEdges <- mkReg(0);
   Reg#(Bit#(1)) txPrev <- mkReg(1);
+  Reg#(Bit#(1)) rxWirePrev <- mkReg(1);
 
   rule drive_cc;
-    dut.cc.inputs(dut.cc.cc_tx_o, cc1, cc2);
+    Bit#(1) rxWire = dut.cc.cc_tx_o;
+    if ({div} == 1) begin
+      if (injectErr && !errPulse && txEdges == 100) begin
+        errPulse <= True;
+        errBurst <= 5;
+        rxWire = ~rxWirePrev;
+      end else if (errBurst > 0) begin
+        errBurst <= errBurst - 1;
+        rxWire = ~rxWirePrev;
+      end
+    end else begin
+      Bool stableCyc = (dut.cc.cc_tx_o == txPrev);
+      Bool doGlitch = injectErr && !errPulse && txEdges >= 100 && stableCyc;
+      if (doGlitch) errPulse <= True;
+      if (doGlitch) rxWire = ~dut.cc.cc_tx_o;
+    end
+    rxWirePrev <= rxWire;
+    dut.cc.inputs(rxWire, cc1, cc2);
     if (dut.cc.cc_tx_oe == 1 && dut.cc.cc_tx_o != txPrev) txEdges <= txEdges + 1;
     txPrev <= dut.cc.cc_tx_o;
   endrule
@@ -86,11 +109,56 @@ module mkTypec{label}Tb(Empty);
     rd(8'h0C); chk("rx_hdr", rv, 32'h0000_11A1);
     rd(8'h10); chk("rx_data", rv, 32'h0401_912C);
 
-    // IRQ_SET test
+    // CC1 attach (orient=0), role pins gating, and detach (attached=0, cc_chg=1)
+    wr(8'h00, 32'h0000_003D); // en=1, rp_en=1, rd_en=1, cc_sel=1, irq_en=1
+    chk("rp_en_pin", zeroExtend(dut.cc.rp_en), {rp_en_exp});
+    chk("rd_en_pin", zeroExtend(dut.cc.rd_en), {rd_en_exp});
+    chk("cc_sel_pin", zeroExtend(dut.cc.cc_sel), 1);
+    action cc1 <= 1; cc2 <= 0; endaction
+    delay(2);
+    rd(8'h14);
+    chk("cc1_attached", (rv >> 3) & 1, 1);
+    chk("cc1_orient", (rv >> 4) & 1, 0);
+    action cc1 <= 0; cc2 <= 0; endaction
+    delay(2);
+    rd(8'h14);
+    chk("detached", (rv >> 3) & 1, 0);
+    chk("cc_chg", (rv >> 7) & 1, 1);
+
+    // External wire mode (lpbk=0): negative error-injection test -> crc_ok=0
+    wr(8'h08, 32'h0000_0000); // includes 0-bits for clean mid-cell glitch at any div
     wr(8'h14, 32'h0000_00E0);
+    action txEdges <= 0; errPulse <= False; injectErr <= True; endaction
+    wr(8'h00, 32'h0000_0023); // en=1, irq_en=1, lpbk=0, tx_start=1
+    rd(8'h14);
+    while ((rv & 32'h41) != 32'h40) action
+      rd(8'h14);
+    endaction
+    chk("crc_bad_on_err", (rv >> 2) & 1, 0);
+    injectErr <= False;
+
+    // External wire mode (lpbk=0): clean recovery packet
+    wr(8'h04, 32'h0000_22B2);
+    wr(8'h08, 32'h1234_5678);
+    wr(8'h14, 32'h0000_00E0);
+    wr(8'h00, 32'h0000_0023);
+    rd(8'h14);
+    while ((rv & 32'h40) == 0) action
+      rd(8'h14);
+    endaction
+    chk("rx2_valid", (rv >> 1) & 1, 1);
+    chk("rx2_crc_ok", (rv >> 2) & 1, 1);
+    rd(8'h0C); chk("rx2_hdr", rv, 32'h0000_22B2);
+    rd(8'h10); chk("rx2_data", rv, 32'h1234_5678);
+
+    // IRQ_SET + irq_en=0 masking test
+    wr(8'h14, 32'h0000_00E0);
+    wr(8'h00, 32'h0000_0001); // irq_en=0
     chk("irq low", zeroExtend(pack(dut.irq)), 0);
     wr(8'h18, 1);
     delay(1);
+    chk("irq masked", zeroExtend(pack(dut.irq)), 0);
+    wr(8'h00, 32'h0000_0021); // irq_en=1
     chk("irq high", zeroExtend(pack(dut.irq)), 1);
     wr(8'h14, 32'h0000_00E0);
     chk("irq cleared", zeroExtend(pack(dut.irq)), 0);
