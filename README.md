@@ -1,17 +1,12 @@
 # typec
 
-USB Type-C port controller with power delivery.
+USB Type-C CC attach/orientation detector and USB Power Delivery 4b/5b BMC PHY/MAC controller with CRC-32.
 
-![maturity](https://img.shields.io/badge/maturity-planned-lightgrey) ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0%20OR%20MulanPSL--2.0-blue)
+![maturity](https://img.shields.io/badge/maturity-simulated-blue) ![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0%20OR%20MulanPSL--2.0-blue)
 
 Part of the [Tape-Out](https://github.com/Tape-Out) IP library: Bluespec IP over the
 bus-neutral contracts in [`hwcore`](https://github.com/Tape-Out/hwcore), assembled by
-[`xirang`](https://github.com/Tape-Out/xirang). Maturity runs `planned` -> `simulated` ->
-`fpga-proven` -> `asic-ready` -> `silicon-proven`.
-
-## Status
-
-Planned, not started. CC detection and the power delivery physical layer are analogue; work starts with an off-chip PD controller plan.
+[`xirang`](https://github.com/Tape-Out/xirang).
 
 ## License
 
